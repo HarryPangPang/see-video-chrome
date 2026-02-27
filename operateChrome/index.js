@@ -26,20 +26,7 @@ const ModelPosition = {
   '30fast': 5,
   '30': 6,
 }
-const durationMap = {
-  '4s': 4,
-  '5s': 5,
-  '6s': 6,
-  '7s': 7,
-  '8s': 8,
-  '9s': 9,
-  '10s': 10,
-  '11s': 11,
-  '12s': 12,
-  '13s': 13,
-  '14s': 14,
-  '15s': 15,
-}
+
 const durationPosition = {
   '4s': 1,
   '5s': 2,
@@ -380,6 +367,7 @@ const setOptions = async (page, options = {}) => {
       await page.waitForTimeout(800);
       const durationPopup = page.locator('[class*="lv-select-popup"], .lv-select-popup').filter({ has: page.locator('li') }).first();
       await durationPopup.waitFor({ state: 'visible', timeout: 15000 });
+      console.log('===durationPopup===', durationPos);
       if (durationPos != null && durationPos >= 1) {
         const option = durationPopup.locator('div > div > li').nth(durationPos - 1);
         await option.waitFor({ state: 'visible', timeout: 5000 });
@@ -666,7 +654,7 @@ const setImages = async (page, { frameMode, startFrameUrl, endFrameUrl, startFra
  * @returns {Promise<Object|null>} 返回视频列表数据或 null
  */
 const getVideoList = async (page, options = {}) => {
-  const { count = 200, endTimeStamp = 0 } = options;
+  const { count = 2000, endTimeStamp = 0 } = options;
 
   const requestBody = {
     count,
@@ -741,10 +729,65 @@ const getVideoList = async (page, options = {}) => {
   }
 };
 
+/**
+ * 请求即梦 get_history_queue_info 获取排队信息
+ * @param {import('playwright').Page} page - 已打开即梦页面的 page（同会话 cookie）
+ * @param {string[]} historyIds - asset id 列表（即梦 history_record_id / asset.id）
+ * @returns {Promise<Object|null>} 返回 data 对象，key 为 history_id，value 为 { status, queue_info, forecast_cost_time }；失败返回 null
+ */
+async function getHistoryQueueInfo(page, historyIds) {
+  if (!historyIds || historyIds.length === 0) return {};
+  try {
+    const response = await page.request.post(
+      'https://jimeng.jianying.com/mweb/v1/get_history_queue_info?aid=513695&web_version=7.5.0&da_version=3.3.10&aigc_features=app_lip_sync',
+      {
+        headers: {
+          'accept': 'application/json, text/plain, */*',
+          'content-type': 'application/json',
+          'app-sdk-version': '48.0.0',
+          'appid': '513695',
+          'appvr': '8.4.0',
+          'lan': 'zh-Hans',
+          'loc': 'cn',
+          'pf': '7',
+          'origin': 'https://jimeng.jianying.com',
+          'referer': 'https://jimeng.jianying.com/ai-tool/generate'
+        },
+        data: { history_ids: historyIds }
+      }
+    );
+    if (response.ok()) {
+      const json = await response.json();
+      if (json.ret === '0' && json.data) {
+        return json.data;
+      }
+    }
+    return null;
+  } catch (e) {
+    console.error('[getHistoryQueueInfo] 请求异常:', e.message);
+    return null;
+  }
+}
+
+/**
+ * 判断 asset 是否仍在处理中（无错误且尚无可用的 video_url）
+ * 条件：无 fail_starling_message；item_list[0].video.transcoded_video 中 origin/720p/480p 没有 video_url
+ */
+function isAssetStillProcessing(asset) {
+  if (asset?.video?.fail_starling_message) return false;
+  const videoInfo = asset?.video?.item_list?.[0]?.video?.transcoded_video;
+  if (!videoInfo) return true; // 尚无转码信息，视为处理中
+  const videoItem = videoInfo?.origin || videoInfo?.['720p'] || videoInfo?.['480p'] || videoInfo?.['360p'];
+  if (!videoItem) return true;
+  return !videoItem.video_url;
+}
+
 module.exports = {
   initBrowserPage: initBrowserPage,
   setOptions: setOptions,
   setPrompt: setPrompt,
   setImages,
-  getVideoList
+  getVideoList,
+  getHistoryQueueInfo,
+  isAssetStillProcessing
 }

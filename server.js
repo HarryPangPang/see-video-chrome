@@ -11,6 +11,8 @@ const {
     initBrowserPage,
     setOptions,
     getVideoList,
+    getHistoryQueueInfo,
+    isAssetStillProcessing,
 } = require('./operateChrome/index');
 const { SERVER_URL, JIMENG_VIDEO_URL } = require('./constant');
 const { updateVideoGenerationPaths, handleGenerationFailure } = require('./db');
@@ -276,10 +278,30 @@ router.get('/api/get_asset_list', async (ctx) => {
 
         // 获取视频列表数据
         const videoData = await getVideoList(page, { count: 500 });
-        await page.close()
         if (videoData && videoData.asset_list) {
             console.log('[Jimeng] 视频列表获取成功，数量:', videoData.asset_list.length);
 
+            // 取出所有还在处理中的 asset id（无错误、尚无 video_url）
+            const processingIds = videoData.asset_list
+                .filter(asset => isAssetStillProcessing(asset))
+                .map(asset => String(asset.id))
+            console.log('===processingIds===', processingIds);
+            if (processingIds.length > 0) {
+                console.log('[Jimeng] 处理中的任务数量:', processingIds.length, 'ids:', processingIds.slice(0, 5).join(', ') + (processingIds.length > 5 ? '...' : ''));
+                const queueData = await getHistoryQueueInfo(page, processingIds);
+                if (queueData && typeof queueData === 'object') {
+                    for (let i = 0; i < videoData.asset_list.length; i++) {
+                        const asset = videoData.asset_list[i];
+                        const idStr = String(asset.id);
+                        if (queueData[idStr]) {
+                            videoData.asset_list[i] = { ...asset, queue_info: queueData[idStr] };
+                        }
+                    }
+                }
+            }
+        }
+        await page.close();
+        if (videoData && videoData.asset_list) {
             // 异步处理下载任务（不阻塞响应）
             // 只处理有 generate_id 的资源
             const assetsToProcess = videoData.asset_list.filter(
