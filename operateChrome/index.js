@@ -166,16 +166,14 @@ const createToastErrorMonitor = (page, interval = 300) => {
   };
 };
 
-const initBrowserPage = async () => {
-  // 如果浏览器上下文已经存在，直接返回一个新的页面
-  if (browserContext) {
-    console.log('Context already exists, creating a new page...');
-    const page = await browserContext.newPage();
-    return page;
-  }
-  // 第一次运行时，启动持久化上下文
-  console.log('Launching NEW persistent browser context...');
-  browserContext = await chromium.launchPersistentContext(USER_DATA_DIR, {
+const isContextClosedError = (err) => {
+  const msg = err && (err.message || String(err));
+  return /Target page, context or browser has been closed|Context has been closed|Browser has been closed/i.test(msg);
+};
+
+const launchNewContext = async () => {
+  console.log('[Jimeng] Launching persistent browser context...');
+  const ctx = await chromium.launchPersistentContext(USER_DATA_DIR, {
     headless: false, // Google 登录必须 false
     executablePath: CHROME_PATH,
     args: [
@@ -185,10 +183,31 @@ const initBrowserPage = async () => {
     ],
     viewport: null // 禁用默认 viewport，使用最大化窗口
   });
-  console.log('Browser ready');
+  ctx.on('close', () => {
+    console.log('[Jimeng] Browser context closed, clearing reference.');
+    browserContext = null;
+  });
+  return ctx;
+};
 
+const initBrowserPage = async () => {
+  // 若已有 context，先尝试复用；若已关闭则重新启动
+  if (browserContext) {
+    try {
+      const page = await browserContext.newPage();
+      return page;
+    } catch (err) {
+      if (isContextClosedError(err)) {
+        console.warn('[Jimeng] Existing context was closed, relaunching...', err.message);
+        browserContext = null;
+      } else {
+        throw err;
+      }
+    }
+  }
+  browserContext = await launchNewContext();
+  console.log('[Jimeng] Browser ready');
   const page = await browserContext.newPage();
-  console.log('page open');
   return page;
 }
 
