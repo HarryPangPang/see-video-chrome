@@ -12,3 +12,9 @@ chrome-profile
 .demo
 extracted
 package-lock.json
+
+# Environment variables - IMPORTANT: Never commit these!
+.env
+.env.local
+.env.production
+.env.development
